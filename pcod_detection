@@ -1,0 +1,147 @@
+import pandas as pd
+import numpy as np
+
+from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler
+from sklearn.feature_selection import SelectKBest, f_classif
+
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import roc_auc_score, classification_report, confusion_matrix, roc_curve
+
+from imblearn.over_sampling import SMOTE
+
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# ================================
+# 2. LOAD DATA
+# ================================
+df = pd.read_excel("PCOS_data_without_infertility.xlsx", sheet_name="Full_new")
+
+# ================================
+# 3. DATA CLEANING
+# ================================
+
+# Drop unwanted columns
+df = df.drop(columns=["Sl. No", "Patient File No.", "Unnamed: 44"], errors='ignore')
+
+# Convert object columns to numeric
+df["II    beta-HCG(mIU/mL)"] = pd.to_numeric(df["II    beta-HCG(mIU/mL)"], errors='coerce')
+df["AMH(ng/mL)"] = pd.to_numeric(df["AMH(ng/mL)"], errors='coerce')
+
+# Fill missing values
+imputer = SimpleImputer(strategy='median')
+df = pd.DataFrame(imputer.fit_transform(df), columns=df.columns)
+
+# Convert target to int
+df["PCOS (Y/N)"] = df["PCOS (Y/N)"].astype(int)
+
+# ================================
+# 4. SPLIT FEATURES & TARGET
+# ================================
+X = df.drop("PCOS (Y/N)", axis=1)
+y = df["PCOS (Y/N)"]
+
+# ================================
+# 5. TRAIN-TEST SPLIT
+# ================================
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+# ================================
+# 6. APPLY SMOTE (ONLY TRAIN DATA)
+# ================================
+smote = SMOTE(random_state=42)
+X_train, y_train = smote.fit_resample(X_train, y_train)
+
+# ================================
+# 7. FEATURE SELECTION
+# ================================
+selector = SelectKBest(score_func=f_classif, k=15)
+
+X_train = selector.fit_transform(X_train, y_train)
+X_test = selector.transform(X_test)
+
+# ================================
+# 8. SCALING
+# ================================
+scaler = StandardScaler()
+
+X_train = scaler.fit_transform(X_train)
+X_test = scaler.transform(X_test)
+
+# ================================
+# 9. TRAIN MODEL (REGULARIZED)
+# ================================
+model = RandomForestClassifier(
+    n_estimators=100,
+    max_depth=5,
+    random_state=42)
+model.fit(X_train, y_train)
+
+# ================================
+# 10. EVALUATION
+# ================================
+
+# Predictions
+y_pred = model.predict(X_test)
+y_pred_proba = model.predict_proba(X_test)[:,1]
+
+# AUC
+print("AUC:", roc_auc_score(y_test, y_pred_proba))
+
+# Classification Report
+print("\nClassification Report:\n", classification_report(y_test, y_pred))
+
+# Confusion Matrix
+cm = confusion_matrix(y_test, y_pred)
+sns.heatmap(cm, annot=True, fmt='d')
+plt.title("Confusion Matrix")
+plt.show()
+
+# ROC Curve
+fpr, tpr, _ = roc_curve(y_test, y_pred_proba)
+plt.plot(fpr, tpr)
+plt.xlabel("FPR")
+plt.ylabel("TPR")
+plt.title("ROC Curve")
+plt.show()
+
+# ================================
+# 11. CROSS-VALIDATION
+# ================================
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+
+scores = cross_val_score(model, X, y, cv=cv, scoring='roc_auc')
+
+print("\nCross-validated AUC:", scores.mean())
+print("Std deviation:", scores.std())
+
+# ================================
+# 12. USER INPUT PREDICTION
+# ================================
+def predict_pcos():
+    print("\nEnter patient details:\n")
+
+    user_input = []
+
+    for col in X.columns:
+        val = float(input(f"{col}: "))
+        user_input.append(val)
+
+    user_input = np.array(user_input).reshape(1, -1)
+
+    # Apply same preprocessing
+    user_input = selector.transform(user_input)
+    user_input = scaler.transform(user_input)
+
+    prediction = model.predict(user_input)[0]
+    prob = model.predict_proba(user_input)[0][1]
+
+    if prediction == 1:
+        print(f"\n⚠️ PCOS Detected (Probability: {prob:.2f})")
+    else:
+        print(f"\n✅ No PCOS (Probability: {prob:.2f})")
+ 
